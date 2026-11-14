@@ -1,0 +1,8 @@
+.env
+node_modules/
+dist/
+backups/
+*.part
+*.lock
+credentials*.json
+npm-debug.log*

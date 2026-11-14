@@ -1,0 +1,12 @@
+[Unit]
+Description=MySQL auto backup to Google Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/bagus/Projects/mc-server/db-backup
+EnvironmentFile=/home/bagus/Projects/mc-server/db-backup/.env
+ExecStart=/home/bagus/.bun/bin/bun /home/bagus/Projects/mc-server/db-backup/src/index.ts
+Nice=10
+IOSchedulingClass=idle
