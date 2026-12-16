@@ -1,4 +1,4 @@
-export type ExitCode = 0 | 1 | 2 | 3 | 4 | 7 | 130;
+export type ExitCode = 0 | 1 | 2 | 3 | 4 | 5 | 7 | 130;
 
 export class AppError extends Error {
   readonly exitCode: ExitCode;
@@ -49,6 +49,12 @@ export class AuthExpiredError extends UploadError {
 export class QuotaExceededError extends UploadError {
   constructor(message = "Google Drive storage quota exceeded") {
     super(message);
+  }
+}
+
+export class LocalStorageError extends AppError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, 5, options);
   }
 }
 

@@ -18,6 +18,8 @@ export interface NotifySuccessInput extends NotifyTarget {
   fileName: string;
   bytes: number;
   durations: NotifyDurations;
+  localPath?: string;
+  deletedFromLocal?: number;
   drivePath?: string;
   deletedFromDrive?: number;
   dryRun?: boolean;
@@ -129,7 +131,7 @@ export function buildStartEmbed(
     title: "Backup Dimulai",
     description: dryRun
       ? "Pemeriksaan awal (dry-run) sedang berjalan. Tidak ada dump yang dibuat atau diunggah."
-      : "Backup database dimulai. Dump akan dibuat, diverifikasi, lalu diunggah ke Google Drive.",
+      : "Backup database dimulai. Dump akan dibuat, diverifikasi, lalu disimpan ke tujuan penyimpanan yang dikonfigurasi.",
     color: COLORS.start,
     fields: [
       { name: "🗄️ Database", value: targetValue(target) },
@@ -181,23 +183,40 @@ export function buildSuccessEmbed(
   const total = durationValue(input.durations.totalMs);
   if (total) fields.push({ name: "⏱️ Total Time", value: total, inline: true });
 
+  if (input.localPath) {
+    fields.push({ name: "📁 Lokal", value: codeBlock(input.localPath) });
+  }
+
   if (input.drivePath) {
     fields.push({ name: "📁 Drive", value: codeBlock(input.drivePath) });
   }
 
+  const retentionParts: string[] = [];
+  if (input.deletedFromLocal && input.deletedFromLocal > 0) {
+    retentionParts.push(`Lokal: ${input.deletedFromLocal} arsip lama dibersihkan`);
+  }
   if (input.deletedFromDrive && input.deletedFromDrive > 0) {
+    retentionParts.push(`Drive: ${input.deletedFromDrive} arsip lama dibersihkan`);
+  }
+  if (retentionParts.length > 0) {
     fields.push({
       name: "🧹 Retention",
-      value: codeBlock(`${input.deletedFromDrive} arsip lama dibersihkan`),
+      value: codeBlock(retentionParts.join("\n")),
     });
   }
+
+  const destinations: string[] = [];
+  if (input.localPath) destinations.push("penyimpanan lokal");
+  if (input.drivePath) destinations.push("Google Drive");
+  const destinationText =
+    destinations.length > 0 ? destinations.join(" dan ") : "tujuan penyimpanan";
 
   return {
     ...baseEmbed(footer),
     title: "Backup Selesai",
     description: input.dryRun
       ? "Pemeriksaan awal (dry-run) selesai tanpa kendala. Konfigurasi siap dipakai."
-      : "Backup selesai. Arsip database sudah tersimpan di Google Drive.",
+      : `Backup selesai. Arsip database sudah tersimpan aman di ${destinationText}.`,
     color: COLORS.success,
     fields,
   };
@@ -230,7 +249,7 @@ export function buildFailureEmbed(
     ...baseEmbed(footer),
     title: "Backup Gagal",
     description:
-      "Backup gagal diselesaikan. Arsip lokal tidak dihapus agar data tetap aman, dan Drive tidak diubah.",
+      "Backup gagal diselesaikan. Salinan yang sudah tersimpan tidak dihapus agar data tetap aman.",
     color: COLORS.failure,
     fields,
   };

@@ -5,7 +5,8 @@
 - Dump **satu** database MySQL/MariaDB menggunakan `mysqldump`
 - Kompresi hasil dump dengan gzip (`.sql.gz`)
 - Upload arsip ke Google Drive (resumable upload, modul yang sudah ada)
-- Cleanup: hapus file lokal setelah upload terverifikasi, retensi file di Drive
+- Storage target `local` dan `gdrive` via `STORAGE_TARGETS` (bisa local-only)
+- Retensi lokal dan Drive berbasis jumlah arsip terbaru per database
 - Notifikasi Discord webhook (satu pesan per run, diedit di tempat)
 - Dijadwalkan via systemd timer (default tiap 2 jam, retensi 24 arsip)
 
@@ -35,20 +36,19 @@ modul upload bawaan.
 | Scheduler       | systemd timer                                                                         | `Persistent=true`, log via journald                  |
 | Notifikasi      | Discord webhook                                                                       | Cukup untuk status sukses/gagal                      |
 | Retensi Drive   | 24 file terbaru                                                                       | ~48 jam pada jadwal 2 jam                            |
-| Retensi lokal   | Hapus setelah upload sukses; file gagal N jam                                         | Hemat disk host                                      |
+| Retensi lokal   | `LOCAL_RETENTION` N arsip terbaru per database; staging dibersihkan N jam             | Konsisten dengan backup-script                       |
 
 ## Alur Utama
 
 ```
-[1] Preflight: config, koneksi MySQL, OAuth Drive, folder, free disk
-[2] mysqldump -> gzip -> backups/<db>-<timestamp>.sql.gz.part
+[1] Preflight: config, koneksi MySQL, target storage (Drive/folder/lokal), free disk
+[2] mysqldump -> gzip -> backups/.staging/<db>/<db>-<timestamp>.sql.gz.part
 [3] Verifikasi: gzip utuh + marker "-- Dump completed" + size/md5
-[4] Rename .part -> final
-[5] Upload resumable ke Drive: <base>/<file>.sql.gz
-[6] Verifikasi size + md5 Drive
-[7] Hapus file lokal (kecuali --keep-local)
-[8] Retensi Drive: sisakan 24 file terbaru
-[9] Notifikasi Discord + exit code
+[4] Rename .part -> final di staging
+[5] Jika target local: move ke backups/<db>/<file>, retensi LOCAL_RETENTION
+[6] Jika target gdrive: upload resumable, verifikasi size + md5, retensi Drive
+[7] Jika local bukan target: hapus file staging (kecuali --keep-local)
+[8] Notifikasi Discord + exit code
 ```
 
 ## Struktur Project
@@ -148,8 +148,13 @@ DUMP_TIMEOUT_MS=3600000
 GZIP_LEVEL=6
 VERIFY_GZIP=true
 
+# Storage target
+STORAGE_TARGETS=gdrive
+# STORAGE_TARGET=gdrive  # legacy: gdrive | local | both
+
 # Lokal
 LOCAL_BACKUP_DIR=./backups
+LOCAL_RETENTION=30
 LOCAL_KEEP_FAILED_HOURS=24
 MIN_FREE_DISK_MB=1024
 
@@ -185,7 +190,10 @@ Validasi (`config.ts`, zod):
 - `GDRIVE_CHUNK_SIZE` kelipatan 256 KiB dan >= 256 KiB.
 - `DRIVE_RETENTION` 1-1000.
 - Boolean diparse ketat (`true`/`false`).
-- `GOOGLE_*` wajib kecuali `--dry-run`.
+- `STORAGE_TARGETS` berisi `local`/`gdrive` (dedupe); fallback legacy
+  `STORAGE_TARGET=gdrive|local|both`.
+- `LOCAL_RETENTION >= 1`.
+- `GOOGLE_*` wajib hanya jika target `gdrive` aktif dan bukan `--dry-run`.
 - `DISCORD_WEBHOOK_URL` opsional; jika diisi harus URL `https://`.
 
 Nama file: `<db>-<YYYY-MM-DD_HH-mm-ss>.sql.gz` (TZ `Asia/Jakarta`), karakter
@@ -299,7 +307,8 @@ Semua request menyertakan `supportsAllDrives=true`. Upload memakai
   panggil `runBackup`, map exit code via `AppError.exitCode`.
 - Flag: `--dry-run`, `--keep-local`, `-h/--help`.
 - `errors.ts`: `ConfigError` 1, `MySqlError` 2, `DumpVerifyError` 3,
-  `UploadError`/`AuthExpiredError`/`QuotaExceededError` 4, `LockHeldError` 7.
+  `UploadError`/`AuthExpiredError`/`QuotaExceededError` 4, `LocalStorageError` 5,
+  `LockHeldError` 7.
 
 ## Phase 8 - Deployment
 

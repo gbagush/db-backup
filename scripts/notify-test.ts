@@ -37,6 +37,8 @@ async function main(): Promise<void> {
       fileName,
       bytes: 57_000_000,
       durations: { dumpMs: 42_000, uploadMs: 203_000, totalMs: 245_000 },
+      localPath: "backups/server_db/server_db-2026-11-14_13-42-43.sql.gz",
+      deletedFromLocal: 1,
       drivePath: "mysql-backups/server_db/server_db-2026-11-14_13-42-43.sql.gz",
       deletedFromDrive: 2,
     },
@@ -86,6 +88,8 @@ async function main(): Promise<void> {
     fileName,
     bytes: 57_000_000,
     durations: { dumpMs: 42_000, uploadMs: 203_000, totalMs: 245_000 },
+    localPath: "backups/server_db/server_db-2026-11-14_13-42-43.sql.gz",
+    deletedFromLocal: 1,
     drivePath: "mysql-backups/server_db/server_db-2026-11-14_13-42-43.sql.gz",
     deletedFromDrive: 2,
   });

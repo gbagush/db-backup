@@ -110,6 +110,26 @@ test("success embed uses compact size and formatted durations", () => {
   assert.ok(fields[5]?.value.includes("4m 5s"));
 });
 
+test("success embed includes local path and retention details", () => {
+  const embed = buildSuccessEmbed(
+    {
+      ...target,
+      fileName: "server_db-2026-11-14_13-42-43.sql.gz",
+      bytes: 57_000_000,
+      durations: { dumpMs: 42_000, uploadMs: 203_000, totalMs: 245_000 },
+      localPath: "backups/server_db/server_db-2026-11-14_13-42-43.sql.gz",
+      deletedFromLocal: 2,
+    },
+    footer,
+  );
+  const fields = embed.fields as Array<{ name: string; value: string }>;
+  assert.ok(fields.some((field) => field.name === "📁 Lokal"));
+  assert.ok(fields.some((field) => field.name === "🧹 Retention"));
+  const retention = fields.find((field) => field.name === "🧹 Retention");
+  assert.ok(retention?.value.includes("Lokal: 2"));
+  assert.ok(String(embed.description).includes("penyimpanan lokal"));
+});
+
 test("failure embed includes a hint for database connection errors", () => {
   const embed = buildFailureEmbed(
     {

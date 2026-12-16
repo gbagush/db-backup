@@ -33,8 +33,8 @@ function printHelp(): void {
   process.stdout.write(
     `Usage: bun run start -- [options]\n\n` +
       `Options:\n` +
-      `  --dry-run       Validate config, MySQL access, and Google Drive access only\n` +
-      `  --keep-local    Keep the compressed dump after a successful upload\n` +
+      `  --dry-run       Validate config, MySQL access, and configured storage targets only\n` +
+      `  --keep-local    Keep the staged dump after upload when local is not a target\n` +
       `  -h, --help      Show this help\n`,
   );
 }

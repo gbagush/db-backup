@@ -47,7 +47,10 @@ const schema = z.object({
   GZIP_LEVEL: z.coerce.number().int().min(1).max(9).default(6),
   VERIFY_GZIP: booleanFromString.default(true),
 
+  STORAGE_TARGETS: z.string().default(""),
+  STORAGE_TARGET: z.string().default("gdrive"),
   LOCAL_BACKUP_DIR: z.string().min(1).default("./backups"),
+  LOCAL_RETENTION: z.coerce.number().int().min(1).default(30),
   LOCAL_KEEP_FAILED_HOURS: z.coerce.number().int().nonnegative().default(24),
   MIN_FREE_DISK_MB: z.coerce.number().int().nonnegative().default(1024),
 
@@ -71,6 +74,39 @@ const schema = z.object({
   DRY_RUN: booleanFromString.default(false),
 });
 
+export type StorageTarget = "gdrive" | "local";
+
+const LEGACY_STORAGE_TARGETS: Record<"gdrive" | "local" | "both", StorageTarget[]> = {
+  gdrive: ["gdrive"],
+  local: ["local"],
+  both: ["gdrive", "local"],
+};
+
+const VALID_STORAGE_TARGETS = new Set<StorageTarget>(["gdrive", "local"]);
+
+export function parseStorageTargets(value: string): StorageTarget[] {
+  const parts = value
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (parts.length === 0) {
+    throw new ConfigError("STORAGE_TARGETS must contain at least one of: local, gdrive");
+  }
+
+  const targets: StorageTarget[] = [];
+  for (const part of parts) {
+    if (!VALID_STORAGE_TARGETS.has(part as StorageTarget)) {
+      throw new ConfigError(
+        `Invalid STORAGE_TARGETS value "${part}". Allowed values: local, gdrive`,
+      );
+    }
+    const target = part as StorageTarget;
+    if (!targets.includes(target)) targets.push(target);
+  }
+  return targets;
+}
+
 export interface Config {
   mysql: {
     host: string;
@@ -86,8 +122,11 @@ export interface Config {
     gzipLevel: number;
     verifyGzip: boolean;
   };
+  storageTargets: StorageTarget[];
   local: {
     dir: string;
+    stagingDir: string;
+    retention: number;
     keepFailedHours: number;
     minFreeDiskMb: number;
   };
@@ -179,10 +218,27 @@ export function parseConfig(env: NodeJS.ProcessEnv, overrides: { dryRun?: boolea
     throw new ConfigError(`GDRIVE_CHUNK_SIZE must be a multiple of ${CHUNK_UNIT} bytes (256 KiB)`);
   }
 
+  let storageTargets: StorageTarget[];
+  if (parsed.STORAGE_TARGETS.trim()) {
+    storageTargets = parseStorageTargets(parsed.STORAGE_TARGETS);
+  } else {
+    const legacy = parsed.STORAGE_TARGET.trim().toLowerCase();
+    const mapped = (LEGACY_STORAGE_TARGETS as Record<string, StorageTarget[] | undefined>)[
+      legacy
+    ];
+    if (!mapped) {
+      throw new ConfigError(
+        `Invalid STORAGE_TARGET "${parsed.STORAGE_TARGET}". Allowed values: gdrive, local, both. ` +
+          "Use STORAGE_TARGETS for combinations.",
+      );
+    }
+    storageTargets = [...mapped];
+  }
+
   const googleConfigured = Boolean(
     parsed.GOOGLE_CLIENT_ID && parsed.GOOGLE_CLIENT_SECRET && parsed.GOOGLE_REFRESH_TOKEN,
   );
-  if (!dryRun && !googleConfigured) {
+  if (!dryRun && storageTargets.includes("gdrive") && !googleConfigured) {
     const missing = [
       ["GOOGLE_CLIENT_ID", parsed.GOOGLE_CLIENT_ID],
       ["GOOGLE_CLIENT_SECRET", parsed.GOOGLE_CLIENT_SECRET],
@@ -191,13 +247,16 @@ export function parseConfig(env: NodeJS.ProcessEnv, overrides: { dryRun?: boolea
       .filter(([, value]) => !value)
       .map(([key]) => key);
     throw new ConfigError(
-      `Missing Google credentials: ${missing.join(", ")}. Run \`bun run auth\` to obtain a refresh token.`,
+      `Missing Google credentials: ${missing.join(", ")}. Run \`bun run auth\` to obtain a refresh token, ` +
+        `or remove "gdrive" from STORAGE_TARGETS.`,
     );
   }
 
   if (parsed.DISCORD_WEBHOOK_URL && !/^https:\/\//.test(parsed.DISCORD_WEBHOOK_URL)) {
     throw new ConfigError("DISCORD_WEBHOOK_URL must be an https:// URL");
   }
+
+  const localDir = path.resolve(process.cwd(), parsed.LOCAL_BACKUP_DIR);
 
   return {
     mysql: {
@@ -214,8 +273,11 @@ export function parseConfig(env: NodeJS.ProcessEnv, overrides: { dryRun?: boolea
       gzipLevel: parsed.GZIP_LEVEL,
       verifyGzip: parsed.VERIFY_GZIP,
     },
+    storageTargets,
     local: {
-      dir: path.resolve(process.cwd(), parsed.LOCAL_BACKUP_DIR),
+      dir: localDir,
+      stagingDir: path.join(localDir, ".staging"),
+      retention: parsed.LOCAL_RETENTION,
       keepFailedHours: parsed.LOCAL_KEEP_FAILED_HOURS,
       minFreeDiskMb: parsed.MIN_FREE_DISK_MB,
     },

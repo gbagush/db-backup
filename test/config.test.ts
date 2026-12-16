@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { buildDumpName, parseConfig, parseExtraArgs, parseTableList, sanitizeName } from "../src/config.js";
+import {
+  buildDumpName,
+  parseConfig,
+  parseExtraArgs,
+  parseStorageTargets,
+  parseTableList,
+  sanitizeName,
+} from "../src/config.js";
 import { ConfigError } from "../src/errors.js";
 import { resolveClientBinary, resolveDumpBinary } from "../src/mysql/binaries.js";
 
@@ -25,6 +32,9 @@ test("parseConfig applies defaults", () => {
   assert.equal(config.mysql.dumpBinary, "mariadb-dump");
   assert.equal(config.mysql.gzipLevel, 6);
   assert.equal(config.mysql.verifyGzip, true);
+  assert.deepEqual(config.storageTargets, ["gdrive"]);
+  assert.equal(config.local.retention, 30);
+  assert.equal(config.local.stagingDir, `${config.local.dir}/.staging`);
   assert.equal(config.local.keepFailedHours, 24);
   assert.equal(config.local.minFreeDiskMb, 1024);
   assert.equal(config.drive.baseFolder, "mysql-backups");
@@ -87,6 +97,44 @@ test("parseConfig rejects credentials containing newlines", () => {
   );
   assert.throws(
     () => parseConfig({ ...baseEnv, MYSQL_HOST: "host\n" }, { dryRun: true }),
+    ConfigError,
+  );
+});
+
+test("parseStorageTargets parses, deduplicates, and validates targets", () => {
+  assert.deepEqual(parseStorageTargets("local, gdrive,LOCAL"), ["local", "gdrive"]);
+  assert.throws(() => parseStorageTargets(""), ConfigError);
+  assert.throws(() => parseStorageTargets("s3"), ConfigError);
+  assert.throws(
+    () => parseConfig({ ...baseEnv, STORAGE_TARGETS: "local,s3" }, { dryRun: true }),
+    ConfigError,
+  );
+});
+
+test("parseConfig supports local-only without Google credentials", () => {
+  const config = parseConfig({ ...baseEnv, STORAGE_TARGETS: "local" }, { dryRun: false });
+  assert.deepEqual(config.storageTargets, ["local"]);
+  assert.equal(config.local.retention, 30);
+});
+
+test("parseConfig supports legacy STORAGE_TARGET values", () => {
+  assert.deepEqual(
+    parseConfig({ ...baseEnv, STORAGE_TARGET: "local" }, { dryRun: true }).storageTargets,
+    ["local"],
+  );
+  assert.deepEqual(
+    parseConfig({ ...baseEnv, STORAGE_TARGET: "both" }, { dryRun: true }).storageTargets,
+    ["gdrive", "local"],
+  );
+  assert.throws(
+    () => parseConfig({ ...baseEnv, STORAGE_TARGET: "s3" }, { dryRun: true }),
+    ConfigError,
+  );
+});
+
+test("parseConfig rejects invalid local retention", () => {
+  assert.throws(
+    () => parseConfig({ ...baseEnv, LOCAL_RETENTION: "0" }, { dryRun: true }),
     ConfigError,
   );
 });

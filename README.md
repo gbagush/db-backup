@@ -1,11 +1,16 @@
-# MySQL Auto Backup to Google Drive
+# MySQL Auto Backup
 
 Dumps one MySQL/MariaDB database with `mysqldump`/`mariadb-dump`, compresses it
-with gzip, uploads it to Google Drive with the resumable API, verifies the
-upload, and prunes old Drive files.
+with gzip, saves it permanently on local disk and/or uploads it to Google Drive
+with the resumable API, verifies the result, and prunes old archives per target.
 
-Pipeline: **dump -> gzip -> verify gzip + completion marker -> upload ->
-verify size/MD5 -> delete local file -> prune Drive -> notify Discord**.
+Pipeline: **dump -> gzip -> verify gzip + completion marker -> save local
+(optional) -> upload Drive (optional) -> verify size/MD5 -> prune each target ->
+notify Discord**.
+
+Storage destinations are controlled by `STORAGE_TARGETS`, a comma-separated
+list of `local` and `gdrive` (default `gdrive`). The old
+`STORAGE_TARGET=gdrive|local|both` is accepted as a legacy alias.
 
 See [PLAN.md](./PLAN.md) for the design.
 
@@ -14,8 +19,8 @@ See [PLAN.md](./PLAN.md) for the design.
 - Bun 1.3+ (runs TypeScript directly, no build step)
 - `mysqldump` or `mariadb-dump`, plus `mysql` or `mariadb` for preflight
 - Database credentials from Pterodactyl (**server -> Databases**)
-- Google OAuth credentials with the Google Drive API enabled (reuse
-  `../backup-script/.env`)
+- Google OAuth credentials with the Google Drive API enabled, only when
+  `STORAGE_TARGETS` includes `gdrive` (reuse `../backup-script/.env`)
 
 No rclone and no proxy are needed. MySQL connects directly; Drive uses the
 bundled REST upload module.
@@ -70,15 +75,15 @@ bundled REST upload module.
    bun run start -- --dry-run
    ```
 
-   In dry-run mode, missing Google credentials only produce a warning; MySQL
-   and disk checks still run.
+   In dry-run mode, missing Google credentials only produce a warning when
+   `gdrive` is enabled; MySQL, disk, and local directory checks still run.
 
 ## Usage
 
 ```bash
 bun run start                  # full backup
 bun run start -- --dry-run     # preflight only
-bun run start -- --keep-local  # keep the .sql.gz after upload
+bun run start -- --keep-local  # keep staged .sql.gz when local is not a target
 bun run start -- --help
 ```
 
@@ -104,14 +109,48 @@ MYSQL_EXCLUDE_TABLES=logs,player_cache,audit_trail
 Only plain table names are accepted (letters, digits, `_`, `$`); wildcards are
 not supported. Each entry becomes `--ignore-table=<MYSQL_DATABASE>.<table>`.
 
-## Output
+## Storage targets
 
-- Local: `backups/<database>-<YYYY-MM-DD_HH-mm-ss>.sql.gz`
-- Drive: `<GDRIVE_BASE_FOLDER>/<database>/<same file name>`
-- Default retention: newest 24 files per database folder
-- Successful uploads remove the local file unless `--keep-local` is set
-- Failed final files stay locally for `LOCAL_KEEP_FAILED_HOURS` (default 24)
-- `.part` files are always removed
+```env
+STORAGE_TARGETS=local,gdrive    # any combination of local, gdrive
+```
+
+Targets run independently. If one target fails, copies already saved to the
+other target stay intact and the run exits as failure.
+
+### Local storage
+
+Include `local` in `STORAGE_TARGETS` to keep archives on disk. Local-only mode
+needs no Google credentials.
+
+```env
+STORAGE_TARGETS=local
+LOCAL_BACKUP_DIR=./backups      # permanent local prefix (absolute or relative)
+LOCAL_RETENTION=30              # keep the newest N archives per database
+LOCAL_KEEP_FAILED_HOURS=24      # cleanup for failed/staged files
+```
+
+The dump is written to `$LOCAL_BACKUP_DIR/.staging/<database>/`, verified, then
+moved to its permanent location:
+
+```
+$LOCAL_BACKUP_DIR/<database>/<database>-YYYY-MM-DD_HH-mm-ss.sql.gz
+```
+
+After saving, only the newest `LOCAL_RETENTION` archives in that database folder
+(`*.sql.gz`) are kept. Staging files and `.part` files are ignored by retention
+and cleaned up after `LOCAL_KEEP_FAILED_HOURS`. When `local` is not a target,
+successful uploads remove the staged dump unless `--keep-local` is set.
+
+### Google Drive
+
+```env
+STORAGE_TARGETS=gdrive
+DRIVE_RETENTION=24
+```
+
+Drive path: `<GDRIVE_BASE_FOLDER>/<database>/<same file name>`. Default retention
+is the newest 24 files per database folder.
 
 ## Restore
 
@@ -138,8 +177,8 @@ place:
 
 - **Backup Dimulai** while the run starts
 - progress phases for database check, dump, verify, and upload
-- **Backup Selesai** with file name, size, dump/upload/total durations, Drive
-  path, and deleted retention count
+- **Backup Selesai** with file name, size, dump/upload/total durations,
+  local/Drive path, and deleted retention counts
 - **Backup Gagal** with the failing phase, error, and a suggested next step
 
 Relevant settings:
@@ -189,6 +228,7 @@ Cron alternative:
 | 2 | MySQL connection/dump error |
 | 3 | Dump verification error |
 | 4 | Google Drive auth/upload error |
+| 5 | Local storage (move/retention) error |
 | 7 | Another run holds the lock |
 | 130 | Cancelled by signal |
 
@@ -201,9 +241,13 @@ Cron alternative:
   the `-- Dump completed` marker is checked. Set `VERIFY_GZIP=false` only for
   very large databases where the extra read is unacceptable.
 - Upload verification compares the Drive-reported size and MD5 against the
-  local gzip file. Nothing is deleted locally until the upload is verified.
+  local gzip file. Staged files are never deleted before upload verification.
+- With `local,gdrive`, a failed upload leaves the permanent local archive in
+  place; the run still reports failure so the issue is visible.
 - `--single-transaction` keeps InnoDB tables consistent. MyISAM tables may need
   `MYSQLDUMP_EXTRA_ARGS=--lock-tables`.
-- `DRIVE_RETENTION` is count-based and only runs after a verified upload.
+- `DRIVE_RETENTION` and `LOCAL_RETENTION` are count-based per database folder.
+  Local retention runs after the dump is saved; Drive retention runs after a
+  verified upload.
 - The OAuth scope is `drive.file`; folders created by another app may not be
   visible unless they were created by this OAuth client.
